@@ -7,6 +7,7 @@ public class CDVSystemBarsPlugin: CDVPlugin {
 
     fileprivate static var currentStyle: UIStatusBarStyle = .default
     fileprivate static var isHidden: Bool = false
+    fileprivate static var isHomeIndicatorHidden: Bool = false
     fileprivate static var currentAnimation: UIStatusBarAnimation = .fade
 
     private static let validAnimations: [String: UIStatusBarAnimation] = [
@@ -27,6 +28,7 @@ public class CDVSystemBarsPlugin: CDVPlugin {
     func setStyle(_ command: CDVInvokedUrlCommand) {
         let opts = command.argument(at: 0) as? [String: Any] ?? [:]
         let style = (opts["style"] as? String) ?? "DEFAULT"
+        let bar = opts["bar"] as? String
 
         guard CDVSystemBarsPlugin.validStyles.contains(style) else {
             sendError(command, .invalidInput(
@@ -35,8 +37,7 @@ public class CDVSystemBarsPlugin: CDVPlugin {
             ))
             return
         }
-        if let bar = opts["bar"] as? String,
-           !CDVSystemBarsPlugin.validBars.contains(bar) {
+        if let bar = bar, !CDVSystemBarsPlugin.validBars.contains(bar) {
             sendError(command, .invalidInput(
                 method: .setStyle,
                 reason: "'bar' must be one of \(Self.validBarKeys()) (got '\(bar)')."
@@ -44,14 +45,20 @@ public class CDVSystemBarsPlugin: CDVPlugin {
             return
         }
 
+        // 'bar' is validated but otherwise ignored — Capacitor's iOS setStyle reads only
+        // 'style'; the status bar is the only stylable bar on iOS.
+
         // DARK/LIGHT name the background, not the icons (Capacitor semantics): DARK → light icons.
+        let newStyle: UIStatusBarStyle
         switch style {
-        case "DARK":  CDVSystemBarsPlugin.currentStyle = .lightContent
-        case "LIGHT": CDVSystemBarsPlugin.currentStyle = .darkContent
-        default:      CDVSystemBarsPlugin.currentStyle = .default
+        case "DARK":  newStyle = .lightContent
+        case "LIGHT": newStyle = .darkContent
+        default:      newStyle = .default
         }
 
-        applyAppearanceUpdate(for: command)
+        applyAppearanceUpdate(for: command) {
+            CDVSystemBarsPlugin.currentStyle = newStyle
+        }
     }
 
     @objc(setAnimation:)
@@ -66,8 +73,10 @@ public class CDVSystemBarsPlugin: CDVPlugin {
             ))
             return
         }
-        CDVSystemBarsPlugin.currentAnimation = value
-        sendOK(command)
+        DispatchQueue.main.async {
+            CDVSystemBarsPlugin.currentAnimation = value
+            self.sendOK(command)
+        }
     }
 
     @objc(show:)
@@ -82,6 +91,9 @@ public class CDVSystemBarsPlugin: CDVPlugin {
 
     // MARK: - Helpers
 
+    // 'StatusBar' (or no bar) drives the status bar; 'NavigationBar' (or no bar) drives
+    // the home indicator's auto-hide — iOS has no navigation bar. A per-call 'animation'
+    // persists as the current animation. Both behaviors mirror Capacitor's iOS SystemBars.
     private func setVisibility(hidden: Bool, for command: CDVInvokedUrlCommand) {
         let opts = command.argument(at: 0) as? [String: Any] ?? [:]
         let bar = opts["bar"] as? String
@@ -94,49 +106,50 @@ public class CDVSystemBarsPlugin: CDVPlugin {
             return
         }
 
+        var newAnimation: UIStatusBarAnimation?
         if let raw = opts["animation"] as? String {
-            guard CDVSystemBarsPlugin.validAnimations[raw] != nil else {
+            guard let value = CDVSystemBarsPlugin.validAnimations[raw] else {
                 sendError(command, .invalidInput(
                     method: hidden ? .hide : .show,
                     reason: "'animation' must be one of \(Self.validAnimationKeys()) (got '\(raw)')."
                 ))
                 return
             }
+            newAnimation = value
         }
 
-        // No separate navigation bar on iOS — accept the call but do nothing.
-        if bar == "NavigationBar" {
-            sendOK(command)
-            return
+        let affectsStatusBar = bar == nil || bar == "StatusBar"
+        let affectsHomeIndicator = bar == nil || bar == "NavigationBar"
+
+        applyAppearanceUpdate(for: command) {
+            if let newAnimation = newAnimation {
+                CDVSystemBarsPlugin.currentAnimation = newAnimation
+            }
+            if affectsStatusBar {
+                CDVSystemBarsPlugin.isHidden = hidden
+            }
+            if affectsHomeIndicator {
+                CDVSystemBarsPlugin.isHomeIndicatorHidden = hidden
+            }
         }
-
-        // Per-call override; applies to this transition only, setAnimation is preserved.
-        let overrideAnimation = (opts["animation"] as? String).flatMap { CDVSystemBarsPlugin.validAnimations[$0] }
-
-        CDVSystemBarsPlugin.isHidden = hidden
-        applyAppearanceUpdate(for: command, animationOverride: overrideAnimation)
     }
 
+    // All static-state writes happen inside the main-thread block — UIKit reads these
+    // statics from the preferredStatusBar*/prefersHomeIndicator* overrides.
     private func applyAppearanceUpdate(
         for command: CDVInvokedUrlCommand,
-        animationOverride: UIStatusBarAnimation? = nil
+        applyChanges: @escaping () -> Void
     ) {
-        let savedAnimation = CDVSystemBarsPlugin.currentAnimation
-        if let override = animationOverride {
-            CDVSystemBarsPlugin.currentAnimation = override
-        }
         DispatchQueue.main.async {
-            UIView.animate(
-                withDuration: CDVSystemBarsPlugin.animationDuration(),
-                animations: {
-                    self.viewController?.setNeedsStatusBarAppearanceUpdate()
-                },
-                completion: { _ in
-                    if animationOverride != nil {
-                        CDVSystemBarsPlugin.currentAnimation = savedAnimation
-                    }
-                }
-            )
+            guard let viewController = self.viewController else {
+                self.sendError(command, .viewControllerUnavailable)
+                return
+            }
+            applyChanges()
+            UIView.animate(withDuration: CDVSystemBarsPlugin.animationDuration()) {
+                viewController.setNeedsStatusBarAppearanceUpdate()
+            }
+            viewController.setNeedsUpdateOfHomeIndicatorAutoHidden()
             self.sendOK(command)
         }
     }
@@ -190,10 +203,17 @@ extension CDVViewController {
     open override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation {
         return CDVSystemBarsPlugin.currentAnimation
     }
+
+    open override var prefersHomeIndicatorAutoHidden: Bool {
+        return CDVSystemBarsPlugin.isHomeIndicatorHidden
+    }
 }
 
 // On ODC the root VC is CAPBridgeViewController (not a CDVViewController), so it needs
 // the same overrides. The guard compiles this only when Capacitor is in the build.
+// prefersHomeIndicatorAutoHidden is deliberately NOT overridden here: Capacitor's own
+// SystemBars.swift already installs that exact category on CAPBridgeViewController, and
+// a second category on the same property would collide nondeterministically.
 #if canImport(Capacitor)
 import Capacitor
 
