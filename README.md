@@ -168,7 +168,7 @@ Sets icon/text appearance on the system bars.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `options.style` | `'DARK' \| 'LIGHT' \| 'DEFAULT'` | yes | See [Style semantics](#style-semantics). |
-| `options.bar` | `'StatusBar' \| 'NavigationBar'` | no | Apply to a single bar. Omit to apply to both (Android) or to the status bar (iOS). |
+| `options.bar` | `'StatusBar' \| 'NavigationBar'` | no | Apply to a single bar. Omit to apply to both (Android). On iOS `bar` is ignored — the style always targets the status bar, exactly as `@capacitor/core`'s iOS implementation behaves. |
 
 ### `setAnimation(options)`
 
@@ -184,8 +184,8 @@ Shows the system bars (or just one).
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `options.bar` | `'StatusBar' \| 'NavigationBar'` | no | Restrict to a single bar. Omit to show all. iOS treats `NavigationBar` as a no-op. |
-| `options.animation` | `'NONE' \| 'FADE'` | no | Per-call animation override (iOS only). Applies to this transition only — the value set by `setAnimation` is preserved for subsequent calls. |
+| `options.bar` | `'StatusBar' \| 'NavigationBar'` | no | Restrict to a single bar. Omit to show all. On iOS, `NavigationBar` targets the **home indicator** (re-enables it), matching Capacitor. |
+| `options.animation` | `'NONE' \| 'FADE'` | no | Per-call animation (iOS only). Persists as the current animation for subsequent transitions — same effect as calling `setAnimation` first, matching Capacitor. |
 
 ### `hide(options?)`
 
@@ -193,8 +193,8 @@ Hides the system bars (or just one). On Android the controller is set to `BEHAVI
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `options.bar` | `'StatusBar' \| 'NavigationBar'` | no | Restrict to a single bar. Omit to hide all. iOS treats `NavigationBar` as a no-op. |
-| `options.animation` | `'NONE' \| 'FADE'` | no | Per-call animation override (iOS only). Applies to this transition only — the value set by `setAnimation` is preserved for subsequent calls. |
+| `options.bar` | `'StatusBar' \| 'NavigationBar'` | no | Restrict to a single bar. Omit to hide all. On iOS, `NavigationBar` targets the **home indicator** (allows it to auto-hide), matching Capacitor. |
+| `options.animation` | `'NONE' \| 'FADE'` | no | Per-call animation (iOS only). Persists as the current animation for subsequent transitions — same effect as calling `setAnimation` first, matching Capacitor. |
 
 ## Error handling
 
@@ -213,7 +213,7 @@ Out-of-range `style`, `bar`, or `animation` values are rejected with `OS-PLUG-SY
 | Code | Meaning |
 |------|---------|
 | `OS-PLUG-SYSBARS-0005` | Invalid input — an out-of-range `style`, `bar`, or `animation` value. |
-| `OS-PLUG-SYSBARS-0010` | `WindowInsetsController` unavailable on the device (Android only). |
+| `OS-PLUG-SYSBARS-0010` | Native window handle unavailable — Android's `WindowInsetsController` or iOS's root view controller. |
 | `OS-PLUG-SYSBARS-0013` | Operation failed — caught native-exception fallback (Android only). |
 
 ## Style semantics
@@ -283,15 +283,15 @@ All four preferences are optional and independent — drop any you don't need. T
 - Implemented in Kotlin. The plugin opts the consuming app into the Kotlin Gradle plugin via the `GradlePluginKotlinEnabled` / `GradlePluginKotlinCodeStyle` Cordova preferences (injected into the Android platform's `config.xml` at install time) and ships the source under `app/src/main/kotlin/...`.
 - Edge-to-edge and bar colors are **not** forced by this plugin. They are controlled by the MABS 12 preferences described in [Declarative configuration](#declarative-configuration-mabs-12-preferences); on Android 15 (API 35+) the platform itself enforces edge-to-edge regardless of `AndroidEdgeToEdge`.
 - Style changes use `WindowInsetsControllerCompat.isAppearanceLight*Bars`.
-- A runtime light/dark **theme switch is honored**: on a `uiMode` change Android resets the bar appearance to the activity theme's default, discarding the active `setStyle`. Because `cordova-android` keeps `uiMode` in the activity's `configChanges`, the activity isn't recreated and the WebView isn't reloaded — so your JS never re-runs to restore it. The plugin re-applies your last `setStyle` on the change, so a runtime `DARK` / `LIGHT` / `DEFAULT` choice survives the toggle (`DEFAULT` re-derives from the new theme).
+- A runtime light/dark **theme switch is honored**: on a `uiMode` change Android resets the bar appearance to the activity theme's default, discarding the active `setStyle`. Because `cordova-android` keeps `uiMode` in the activity's `configChanges`, the activity isn't recreated and the WebView isn't reloaded — so your JS never re-runs to restore it. The plugin re-applies the last style set **for each bar** on the change, so runtime `DARK` / `LIGHT` / `DEFAULT` choices survive the toggle — including different styles per bar (`DEFAULT` re-derives from the new theme).
 - Visibility uses `WindowInsetsControllerCompat.show()` / `hide()` with `WindowInsetsCompat.Type.statusBars()`, `navigationBars()`, or `systemBars()` as appropriate.
 - `setStyle({ bar: 'NavigationBar' })` only has a *visible* effect in **3-button navigation mode**, where the back/home/recents icons clearly switch between dark and light. In **gesture navigation mode**, only a thin gesture handle is drawn, and recent Android versions auto-adapt its luminance to the underlying content — the appearance flag is set but the change is barely perceptible. This is platform behavior, not a plugin bug.
 
 ### iOS
 
 - Implemented in Swift 5, targeting iOS 13+.
-- iOS has no separately controllable navigation bar. Passing `bar: 'NavigationBar'` to `show()` or `hide()` resolves successfully but does nothing.
-- Status bar style is driven by overrides on **both** `CDVViewController` and (under `#if canImport(Capacitor)`) `CAPBridgeViewController`, since Capacitor's Cordova-compat layer routes through `CAPBridgeViewController` rather than `CDVViewController`. Same three overrides (`preferredStatusBarStyle`, `prefersStatusBarHidden`, `preferredStatusBarUpdateAnimation`) on each.
+- iOS has no navigation bar, so `bar: 'NavigationBar'` maps the way Capacitor maps it: `setStyle` ignores `bar` (the style always targets the status bar), while `show`/`hide` control the **home indicator** — `hide({ bar: 'NavigationBar' })` lets it fade out after a moment of inactivity, `show` brings it back. A bar-less `show()`/`hide()` affects both the status bar and the home indicator.
+- Status bar style is driven by overrides on **both** `CDVViewController` and (under `#if canImport(Capacitor)`) `CAPBridgeViewController`, since Capacitor's Cordova-compat layer routes through `CAPBridgeViewController` rather than `CDVViewController`. Same three overrides (`preferredStatusBarStyle`, `prefersStatusBarHidden`, `preferredStatusBarUpdateAnimation`) on each, plus `prefersHomeIndicatorAutoHidden` on `CDVViewController` only — Capacitor already installs its own equivalent on `CAPBridgeViewController`.
 - The plugin writes `UIViewControllerBasedStatusBarAppearance = true` into the app's `Info.plist` automatically — no extensibility tweak required.
 
 ## Required theme CSS
@@ -318,6 +318,7 @@ Make sure your viewport meta tag includes `viewport-fit=cover`, otherwise iOS re
 - The plugin object lives at `cordova.plugins.SystemBars` on O11 builds. ODC builds use `Capacitor.Plugins.SystemBars` from `@capacitor/core`'s built-in plugin (this Cordova plugin does not install on ODC by default). For Client Actions that run on both, use the [bundled wrapper](packages/outsystems-wrapper/README.md) or `const SystemBars = window.Capacitor?.Plugins?.SystemBars ?? cordova.plugins.SystemBars;`.
 - Capacitor's [legacy Status Bar plugin](https://capacitorjs.com/docs/apis/status-bar) (`setBackgroundColor`, `setOverlaysWebView`) is **not** ported — those methods are intentionally not part of Capacitor's `SystemBars` API and are out of scope here too.
 - On Android, `setAnimation` validates the value to match Capacitor's input contract but does not change the platform's system-bar animation (the OS composes its own).
+- **Stricter input validation**: invalid `style`, `bar`, or `animation` values reject with `OS-PLUG-SYSBARS-0005`. Capacitor silently coerces them instead (an unknown `style` falls back to `DEFAULT`, an unknown `animation` to `FADE`). Valid inputs behave identically on both.
 
 ## Contributing
 

@@ -9,7 +9,7 @@ enum OSSystemBarsMethod: String {
 
 enum OSSystemBarsError: Error {
     case invalidInput(method: OSSystemBarsMethod, reason: String)
-    case operationFailed(method: OSSystemBarsMethod, _ error: Error?)
+    case viewControllerUnavailable
 
     func toDictionary() -> [String: String] {
         return [
@@ -22,8 +22,8 @@ enum OSSystemBarsError: Error {
 private extension OSSystemBarsError {
     var code: Int {
         switch self {
-        case .invalidInput:    return 5
-        case .operationFailed: return 13
+        case .invalidInput:              return 5
+        case .viewControllerUnavailable: return 10
         }
     }
 
@@ -31,9 +31,8 @@ private extension OSSystemBarsError {
         switch self {
         case .invalidInput(let method, let reason):
             return "The '\(method.rawValue)' input parameters aren't valid: \(reason)"
-        case .operationFailed(let method, let error):
-            let errorMessage = error?.localizedDescription ?? "an unknown error"
-            return "'\(method.rawValue)' failed with: \(errorMessage)"
+        case .viewControllerUnavailable:
+            return "The root view controller is unavailable."
         }
     }
 }

@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **iOS**: `show`/`hide` with `bar: 'NavigationBar'` now control the **home indicator**'s auto-hide (previously a documented no-op), exactly matching `@capacitor/core`'s iOS SystemBars implementation. A bar-less `show()`/`hide()` affects the status bar and the home indicator together, as in Capacitor.
+
+### Fixed
+
+- **Android**: styles applied to different bars in separate `setStyle` calls now *both* survive a runtime theme change. The 1.0.4 handler remembered only the most recent call, so e.g. `setStyle({style:'LIGHT', bar:'StatusBar'})` followed by `setStyle({style:'DARK', bar:'NavigationBar'})` lost the status-bar style on a light/dark toggle. Each bar's style is now tracked and restored independently (matches Capacitor 8.3.1's per-bar current styles).
+- **iOS**: the status-bar state read by UIKit (`preferredStatusBarStyle` / `prefersStatusBarHidden` / `preferredStatusBarUpdateAnimation` / `prefersHomeIndicatorAutoHidden`) is now only mutated on the main thread, removing a data race with the Cordova command queue.
+
+### Changed
+
+- **iOS**: a per-call `animation` on `show`/`hide` now persists as the current animation — same effect as calling `setAnimation` first — matching Capacitor's implementation. It was previously documented as applying to that transition only.
+- **iOS**: when the root view controller is unavailable, `setStyle`/`show`/`hide` now reject with `OS-PLUG-SYSBARS-0010` instead of resolving without effect; the unused iOS `operationFailed` (0013) error case was removed (0013 remains Android-only, as documented).
+- **Docs**: the "Differences from Capacitor's SystemBars" README section now records the deliberate strictness deviation — invalid `style`/`bar`/`animation` values reject with `OS-PLUG-SYSBARS-0005`, where Capacitor silently coerces them.
+
 ## [1.0.4] - 2026-06-24
 
 Android: keep the active system-bar style across runtime theme changes.
@@ -88,6 +105,7 @@ Initial public release.
 - On Android, `setAnimation` and the per-call `animation` parameter validate the value to honor Capacitor's contract; the platform composes its own system-bar animation either way.
 - Capacitor 8's `SystemBars` is bundled with `@capacitor/core` — no separate npm package. ODC apps already have it; only the O11 build needs this plugin installed.
 
+[Unreleased]: https://github.com/promonteiro89/cordova-plugin-system-bars/compare/1.0.4...HEAD
 [1.0.4]: https://github.com/promonteiro89/cordova-plugin-system-bars/releases/tag/1.0.4
 [1.0.3]: https://github.com/promonteiro89/cordova-plugin-system-bars/releases/tag/1.0.3
 [1.0.2]: https://github.com/promonteiro89/cordova-plugin-system-bars/releases/tag/1.0.2

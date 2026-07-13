@@ -17,9 +17,10 @@ class SystemBarsPlugin : CordovaPlugin() {
         private val VALID_BARS = setOf("StatusBar", "NavigationBar")
     }
 
-    // Last setStyle request, re-applied on a theme change (see onConfigurationChanged).
-    private var lastStyle: String? = null
-    private var lastBar: String? = null
+    // Style last applied to each bar, tracked separately so a theme change can
+    // restore both (see onConfigurationChanged). A bar-less setStyle sets both.
+    private var statusBarStyle: String? = null
+    private var navigationBarStyle: String? = null
 
     override fun execute(action: String, args: JSONArray, callback: CallbackContext): Boolean {
         when (action) {
@@ -71,39 +72,47 @@ class SystemBarsPlugin : CordovaPlugin() {
             return
         }
 
-        lastStyle = style
-        lastBar = bar
+        when (bar) {
+            "StatusBar"     -> statusBarStyle = style
+            "NavigationBar" -> navigationBarStyle = style
+            else -> {
+                statusBarStyle = style
+                navigationBarStyle = style
+            }
+        }
         applyAppearance(controller, style, bar)
         callback.success()
     }
 
     // DARK/LIGHT name the background, not the icons (Capacitor semantics): LIGHT → dark icons.
     // DEFAULT follows the system theme.
-    private fun applyAppearance(controller: WindowInsetsControllerCompat, style: String, bar: String?) {
-        val appearanceLight: Boolean = when (style) {
-            "LIGHT" -> true
-            "DARK"  -> false
-            else    -> !isNightMode()
-        }
+    private fun appearanceLight(style: String): Boolean = when (style) {
+        "LIGHT" -> true
+        "DARK"  -> false
+        else    -> !isNightMode()
+    }
 
+    private fun applyAppearance(controller: WindowInsetsControllerCompat, style: String, bar: String?) {
+        val light = appearanceLight(style)
         when (bar) {
-            "StatusBar"     -> controller.isAppearanceLightStatusBars     = appearanceLight
-            "NavigationBar" -> controller.isAppearanceLightNavigationBars = appearanceLight
+            "StatusBar"     -> controller.isAppearanceLightStatusBars     = light
+            "NavigationBar" -> controller.isAppearanceLightNavigationBars = light
             else -> {
-                controller.isAppearanceLightStatusBars     = appearanceLight
-                controller.isAppearanceLightNavigationBars = appearanceLight
+                controller.isAppearanceLightStatusBars     = light
+                controller.isAppearanceLightNavigationBars = light
             }
         }
     }
 
     // A light/dark switch resets the bars to the theme default, and cordova-android
     // keeps uiMode in configChanges so the WebView never reloads to re-run setStyle.
-    // Re-apply the last style so the runtime choice survives the toggle.
+    // Re-apply each bar's own last style so runtime choices survive the toggle.
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        val style = lastStyle ?: return
+        if (statusBarStyle == null && navigationBarStyle == null) return
         val controller = insetsController() ?: return
-        applyAppearance(controller, style, lastBar)
+        statusBarStyle?.let     { controller.isAppearanceLightStatusBars     = appearanceLight(it) }
+        navigationBarStyle?.let { controller.isAppearanceLightNavigationBars = appearanceLight(it) }
     }
 
     private fun applyVisibility(opts: JSONObject?, show: Boolean, callback: CallbackContext) {
